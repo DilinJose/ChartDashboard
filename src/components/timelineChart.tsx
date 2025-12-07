@@ -8,6 +8,8 @@ import {
     Tooltip,
 } from "recharts";
 import { graphAData } from "../utils/data";
+import { useState } from "react";
+import IdleModal from "./modal/idleModal";
 
 const ACTIVE_COLOR = "#6d8acaff";
 const IDLE_COLOR = "#e5e7eb";
@@ -51,6 +53,9 @@ function buildTimelineSlots(data) {
 }
 
 const TimelineChart = () => {
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [modalFrom, setModalFrom] = useState("");
+    const [modalTo, setModalTo] = useState("");
     const timelineSlots = buildTimelineSlots(graphAData);
 
     const CustomTooltip = ({ active, payload, timelineSlots }) => {
@@ -130,6 +135,24 @@ const TimelineChart = () => {
         )}m:${String(seconds).padStart(2, "0")}s`;
     }
 
+    const handleBarClick = (slot) => {
+        console.log('slot', slot)
+        if (!slot.isIdle) return; // ✅ Only idle opens modal
+
+        const from = new Date(slot.startTime).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+
+        const to = new Date(slot.endTime).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+
+        setModalFrom(slot.startTime);
+        setModalTo(slot.endTime);
+        setIsModalOpen(true);
+    };
 
     return (
         <div className="w-full bg-white p-4 rounded-lg border">
@@ -165,11 +188,19 @@ const TimelineChart = () => {
                             <Cell
                                 key={`cell-${index}`}
                                 fill={slot.isIdle ? IDLE_COLOR : ACTIVE_COLOR}
+                                className={slot.isIdle ? "cursor-pointer" : "cursor-default"}
+                                onClick={() => handleBarClick(slot)}
                             />
                         ))}
                     </Bar>
                 </BarChart>
             </ResponsiveContainer>
+            <IdleModal
+                open={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                fromTime={modalFrom}
+                toTime={modalTo}
+            />
         </div>
     );
 };
