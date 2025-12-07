@@ -1,28 +1,22 @@
-// import { configureStore } from '@reduxjs/toolkit'
-// import  CounterSlice  from '../redux/slice/counterSlice'
 
-// export const store = configureStore({
-//   reducer: {
-//     counter:CounterSlice
-//   },
-// })
-
-// // Infer the `RootState` and `AppDispatch` types from the store itself
-// export type RootState = ReturnType<typeof store.getState>
-// // Inferred type: {posts: PostsState, comments: CommentsState, users: UsersState}
-// export type AppDispatch = typeof store.dispatch
-
-import { configureStore } from "@reduxjs/toolkit";
+import { configureStore, combineReducers } from "@reduxjs/toolkit";
 import { persistStore, persistReducer } from "redux-persist";
 import storage from "redux-persist/lib/storage";
 import userReducer from '../redux/slice/counterSlice';
+import graphDataReducer from '../redux/slice/graphDataSlice';
+
+const rootReducer = combineReducers({
+  counter: userReducer,
+  graphData: graphDataReducer,
+});
 
 const persistConfig = {
   key: "chart",
   storage,
+  whitelist: ['graphData'],
 };
 
-const persistedReducer = persistReducer(persistConfig, userReducer);
+const persistedReducer = persistReducer(persistConfig, rootReducer);
 export const store = configureStore({
   reducer: persistedReducer,
   devTools: process.env.NODE_ENV !== "production",
@@ -35,3 +29,7 @@ export const store = configureStore({
 });
 
 export const persistor = persistStore(store);
+
+// Infer the `RootState` and `AppDispatch` types from the store itself
+export type RootState = ReturnType<typeof store.getState>;
+export type AppDispatch = typeof store.dispatch;
