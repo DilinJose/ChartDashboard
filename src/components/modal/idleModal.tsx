@@ -1,78 +1,147 @@
 
+import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, Ban } from "lucide-react";
-import { useEffect, useState } from "react";
-import { formatToHourTime } from "../../utils/dateTime";
+import { useDispatch } from "react-redux";
+import { addIdleTime } from "../../redux/slice/graphDataSlice";
 
-const IdleModal = ({ open, onClose, fromTime, toTime }) => {
-    const [rangeMin, setRangeMin] = useState(0);     // allowed window start (minutes)
-    const [rangeMax, setRangeMax] = useState(1440);  // allowed window end
-    const [fromMinutes, setFromMinutes] = useState(0);
-    const [toMinutes, setToMinutes] = useState(1440);
+interface IdleModalProps {
+    open: boolean;
+    onClose: () => void;
+    fromTime: string;
+    toTime: string;
+}
+
+const IdleModal = ({ open, onClose, fromTime, toTime }: IdleModalProps) => {
+    const dispatch = useDispatch();
+    const [rangeMin, setRangeMin] = useState(0);     // allowed window start (minutes) - limit from incoming fromTime
+    const [rangeMax, setRangeMax] = useState(1440);  // allowed window end - limit from incoming toTime
+    const [fromMinutes, setFromMinutes] = useState(0); // editable from time
+    const [toMinutes, setToMinutes] = useState(1440);  // editable to time
     const [desc, setDesc] = useState("");
     const [productivity, setProductivity] = useState("");
+    const [activeSlider, setActiveSlider] = useState<"from" | "to" | null>(null);
 
-    const timeToMinutes = (time) => {
-        const [h, m] = time.split(":").map(Number);
-        return h * 60 + m;
+    // Convert ISO string to seconds since midnight (UTC)
+    const isoStringToSeconds = (isoString: string): number => {
+        if (!isoString) return 0;
+        const date = new Date(isoString);
+        return date.getUTCHours() * 3600 + date.getUTCMinutes() * 60 + date.getUTCSeconds();
     };
 
-    const minutesToTime = (mins) => {
-        const h = Math.floor(mins / 60) % 24;
-        const m = mins % 60;
-        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    // Convert seconds to minutes (for internal storage)
+    const secondsToMinutes = (seconds: number): number => {
+        return Math.floor(seconds / 60);
+    };
+
+    // Convert minutes to seconds
+    const minutesToSeconds = (mins: number): number => {
+        return mins * 60;
+    };
+
+    // Convert time string (HH:MM:SS or HH:MM) to seconds
+    const timeToSeconds = (time: string): number => {
+        if (!time) return 0;
+        const parts = time.split(":").map(Number);
+        const h = parts[0] || 0;
+        const m = parts[1] || 0;
+        const s = parts[2] || 0;
+        return h * 3600 + m * 60 + s;
+    };
+
+    // Convert seconds to time string (HH:MM:SS)
+    const secondsToTime = (totalSeconds: number): string => {
+        const h = Math.floor(totalSeconds / 3600) % 24;
+        const m = Math.floor((totalSeconds % 3600) / 60);
+        const s = totalSeconds % 60;
+        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    };
+
+    // Convert minutes to time string (HH:MM:SS) - for display
+    const minutesToTime = (mins: number): string => {
+        const totalSeconds = minutesToSeconds(mins);
+        return secondsToTime(totalSeconds);
+    };
+
+    // Convert minutes to ISO string (preserving the date from original fromTime)
+    const minutesToISOString = (mins: number, baseDate: string): string => {
+        const base = new Date(baseDate);
+        const hours = Math.floor(mins / 60);
+        const minutes = mins % 60;
+        const seconds = 0;
+        
+        // Create new date with updated time
+        const newDate = new Date(Date.UTC(
+            base.getUTCFullYear(),
+            base.getUTCMonth(),
+            base.getUTCDate(),
+            hours,
+            minutes,
+            seconds
+        ));
+        
+        return newDate.toISOString();
     };
 
     // Initialize when modal opens
     useEffect(() => {
         if (open && fromTime && toTime) {
-            const formattedFrom = formatToHourTime(fromTime);
-            const formattedTo = formatToHourTime(toTime);
+            // Parse ISO strings directly to get seconds, then convert to minutes
+            const minSeconds = isoStringToSeconds(fromTime);
+            const maxSeconds = isoStringToSeconds(toTime);
+            const min = secondsToMinutes(minSeconds);
+            const max = secondsToMinutes(maxSeconds);
 
-            const min = timeToMinutes(formattedFrom);
-            const max = timeToMinutes(formattedTo);
-
+            // Set the limits (rangeMin and rangeMax) from incoming fromTime and toTime
             setRangeMin(min);
             setRangeMax(max);
+            
+            // Initialize editable values to the same as limits (can be adjusted within range)
             setFromMinutes(min);
             setToMinutes(max);
         }
     }, [open, fromTime, toTime]);
 
-    // Constrain from/to values
-    const handleFromChange = (val) => {
-        const newVal = Math.min(val, toMinutes - 15); // at least 15min gap
-        setFromMinutes(newVal);
+    // Constrain from/to values - ensure fromMinutes stays within [rangeMin, toMinutes)
+    const handleFromChange = (val: number) => {
+        // Clamp value to valid range
+        const clampedVal = Math.max(rangeMin, Math.min(val, rangeMax));
+        // Ensure fromMinutes doesn't exceed toMinutes
+        const constrainedVal = Math.min(clampedVal, toMinutes);
+        setFromMinutes(constrainedVal);
     };
 
-    const handleToChange = (val) => {
-        const newVal = Math.max(val, fromMinutes + 15);
-        setToMinutes(newVal);
+    // Constrain to/to values - ensure toMinutes stays within (fromMinutes, rangeMax]
+    const handleToChange = (val: number) => {
+        // Clamp value to valid range
+        const clampedVal = Math.max(rangeMin, Math.min(val, rangeMax));
+        // Ensure toMinutes doesn't go below fromMinutes
+        const constrainedVal = Math.max(clampedVal, fromMinutes);
+        setToMinutes(constrainedVal);
     };
 
     // Handle direct time input changes with validation
-    const handleFromTimeInput = (e) => {
-        const mins = timeToMinutes(e.target.value);
-        if (mins >= rangeMin && mins < toMinutes) {
-            setFromMinutes(mins);
-        } else if (mins >= toMinutes) {
-            // auto-fix: push 'to' forward
-            setFromMinutes(toMinutes - 15);
-        }
+    const handleFromTimeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const totalSeconds = timeToSeconds(e.target.value);
+        const mins = secondsToMinutes(totalSeconds);
+        // Clamp to valid range and ensure it doesn't exceed toMinutes
+        const clampedMins = Math.max(rangeMin, Math.min(mins, rangeMax));
+        const constrainedMins = Math.min(clampedMins, toMinutes);
+        setFromMinutes(constrainedMins);
     };
 
-    const handleToTimeInput = (e) => {
-        const mins = timeToMinutes(e.target.value);
-        if (mins <= rangeMax && mins > fromMinutes) {
-            setToMinutes(mins);
-        } else if (mins <= fromMinutes) {
-            setToMinutes(fromMinutes + 15);
-        }
+    const handleToTimeInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const totalSeconds = timeToSeconds(e.target.value);
+        const mins = secondsToMinutes(totalSeconds);
+        // Clamp to valid range and ensure it doesn't go below fromMinutes
+        const clampedMins = Math.max(rangeMin, Math.min(mins, rangeMax));
+        const constrainedMins = Math.max(clampedMins, fromMinutes);
+        setToMinutes(constrainedMins);
     };
 
     if (!open) return null;
 
-    const trackWidth = rangeMax - rangeMin;
+    const trackWidth = rangeMax - rangeMin || 1; // Avoid division by zero
     const leftPercent = ((fromMinutes - rangeMin) / trackWidth) * 100;
     const rightPercent = ((rangeMax - toMinutes) / trackWidth) * 100;
 
@@ -93,7 +162,8 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
   appearance: none;
   pointer-events: auto;
 }
-.idle-modal .range-input.left { z-index: 6; }
+.idle-modal .range-input.left { z-index: ${activeSlider === "from" ? 8 : activeSlider === "to" ? 5 : 7}; }
+.idle-modal .range-input.right { z-index: ${activeSlider === "to" ? 8 : activeSlider === "from" ? 5 : 6}; }
 .idle-modal .range-input::-webkit-slider-thumb{
   -webkit-appearance: none;
   appearance: none;
@@ -148,9 +218,10 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
                 </div>
 
                 {/* Time Inputs */}
-                <div style={{ display: "flex", alignItems: "center", gap: "16px", fontSize: "18px" }}>
+                <div style={{ width: "100%",padding: "12px", display: "flex", alignItems: "center",justifyContent: "center", gap: "16px", fontSize: "18px" }}>
                     <input
                         type="time"
+                        step="1"
                         value={minutesToTime(fromMinutes)}
                         onChange={handleFromTimeInput}
                         style={timeInputStyle}
@@ -158,6 +229,7 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
                     <span style={{ fontSize: "24px", color: "#666" }}>—</span>
                     <input
                         type="time"
+                        step="1"
                         value={minutesToTime(toMinutes)}
                         onChange={handleToTimeInput}
                         style={timeInputStyle}
@@ -204,24 +276,32 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
                         transition: "all 0.2s"
                     }} />
 
-                    {/* FROM Thumb */}
+                    {/* FROM Thumb - can move within full range, handler prevents crossing toMinutes */}
                     <input
                         type="range"
                         min={rangeMin}
                         max={rangeMax}
-                        step={15}
+                        step={1}
                         value={fromMinutes}
+                        onMouseDown={() => setActiveSlider("from")}
+                        onMouseUp={() => setActiveSlider(null)}
+                        onTouchStart={() => setActiveSlider("from")}
+                        onTouchEnd={() => setActiveSlider(null)}
                         onChange={(e) => handleFromChange(Number(e.target.value))}
                         className="range-input left"
                     />
 
-                    {/* TO Thumb */}
+                    {/* TO Thumb - can move within full range, handler prevents crossing fromMinutes */}
                     <input
                         type="range"
                         min={rangeMin}
                         max={rangeMax}
-                        step={15}
+                        step={1}
                         value={toMinutes}
+                        onMouseDown={() => setActiveSlider("to")}
+                        onMouseUp={() => setActiveSlider(null)}
+                        onTouchStart={() => setActiveSlider("to")}
+                        onTouchEnd={() => setActiveSlider(null)}
                         onChange={(e) => handleToChange(Number(e.target.value))}
                         className="range-input right"
                     />
@@ -283,12 +363,28 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
                 <div style={{ display: "flex", justifyContent: "center", gap: "16px", marginTop: "10px" }}>
                     <button style={buttonStyle(false)} onClick={onClose}>Cancel</button>
                     <button style={buttonStyle(true)} onClick={() => {
-                        console.log("Offline time saved:", {
-                            from: minutesToTime(fromMinutes),
-                            to: minutesToTime(toMinutes),
+                        // Convert minutes back to ISO strings
+                        const newFromTime = minutesToISOString(fromMinutes, fromTime);
+                        const newToTime = minutesToISOString(toMinutes, toTime);
+                        
+                        // Dispatch action to add idle time to Redux store
+                        dispatch(addIdleTime({
+                            startTime: newFromTime,
+                            endTime: newToTime,
                             description: desc,
-                            productivity
+                            productivity: productivity || 'neutral',
+                        }));
+                        
+                        console.log("Offline time saved:", {
+                            from: newFromTime,
+                            to: newToTime,
+                            description: desc,
+                            productivity: productivity || 'neutral'
                         });
+                        
+                        // Reset form
+                        setDesc("");
+                        setProductivity("");
                         onClose();
                     }}>
                         Save
@@ -303,7 +399,7 @@ const IdleModal = ({ open, onClose, fromTime, toTime }) => {
 export default IdleModal;
 
 // Styles
-const overlayStyle = {
+const overlayStyle: React.CSSProperties = {
     position: "fixed",
     inset: 0,
     backgroundColor: "rgba(0,0,0,0.5)",
@@ -313,7 +409,7 @@ const overlayStyle = {
     zIndex: 9999,
 };
 
-const modalStyle = {
+const modalStyle: React.CSSProperties = {
     backgroundColor: "#fff",
     padding: "32px",
     borderRadius: "16px",
@@ -322,17 +418,17 @@ const modalStyle = {
     boxShadow: "0 20px 50px rgba(0,0,0,0.15)",
 };
 
-const timeInputStyle = {
+const timeInputStyle: React.CSSProperties = {
     padding: "12px",
     fontSize: "18px",
     border: "2px solid #e5e7eb",
     borderRadius: "8px",
-    width: "140px",
+    width: "220px",
     textAlign: "center",
     backgroundColor: "#fff"
 };
 
-const descInputStyle = {
+const descInputStyle: React.CSSProperties = {
     width: "100%",
     padding: "14px",
     border: "2px solid #e5e7eb",
@@ -340,7 +436,7 @@ const descInputStyle = {
     fontSize: "16px"
 };
 
-const buttonStyle = (primary) => ({
+const buttonStyle = (primary: boolean): React.CSSProperties => ({
     padding: "12px 32px",
     borderRadius: "8px",
     fontSize: "16px",

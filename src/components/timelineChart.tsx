@@ -7,39 +7,52 @@ import {
     Cell,
     Tooltip,
 } from "recharts";
-import { graphAData } from "../utils/data";
+import { useSelector } from "react-redux";
+import type { RootState } from "../app/store";
+import type { GraphDataItem } from "../redux/slice/graphDataSlice";
 import { useState } from "react";
 import IdleModal from "./modal/idleModal";
 
 const ACTIVE_COLOR = "#6d8acaff";
 const IDLE_COLOR = "#e5e7eb";
 
-function buildTimelineSlots(data) {
+interface TimelineSlot {
+    index: number;
+    time: string;
+    startTime: string;
+    endTime: string;
+    value: number;
+    isIdle: boolean;
+    data?: GraphDataItem;
+}
+
+function buildTimelineSlots(data: GraphDataItem[]): TimelineSlot[] {
     const start = new Date("2024-12-06T09:00:00.000Z");
     const end = new Date("2024-12-06T18:00:00.000Z");
 
-    const map = new Map(
+    const map = new Map<number, GraphDataItem>(
         data.map((item) => [new Date(item.startTime).getTime(), item])
     );
 
-    const slots = [];
+    const slots: TimelineSlot[] = [];
 
     for (let i = 0, t = start.getTime(); t < end.getTime(); t += 5 * 60 * 1000, i++) {
         const timeLabel = new Date(t).toISOString().slice(11, 16);
 
-        if (map.has(t)) {
+        const existingItem = map.get(t);
+        if (existingItem) {
             slots.push({
-                index: i, // ✅ guaranteed index
+                index: i,
                 time: timeLabel,
                 startTime: new Date(t).toISOString(),
                 endTime: new Date(t + 5 * 60 * 1000).toISOString(),
                 value: 1,
                 isIdle: false,
-                data: map.get(t),
+                data: existingItem,
             });
         } else {
             slots.push({
-                index: i, // ✅ guaranteed index
+                index: i,
                 time: timeLabel,
                 startTime: new Date(t).toISOString(),
                 endTime: new Date(t + 5 * 60 * 1000).toISOString(),
@@ -53,16 +66,25 @@ function buildTimelineSlots(data) {
 }
 
 const TimelineChart = () => {
+    const graphData = useSelector((state: RootState) => state.graphData.data);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [modalFrom, setModalFrom] = useState("");
     const [modalTo, setModalTo] = useState("");
-    const timelineSlots = buildTimelineSlots(graphAData);
+    const timelineSlots = buildTimelineSlots(graphData);
 
-    const CustomTooltip = ({ active, payload, timelineSlots }) => {
+    interface CustomTooltipProps {
+        active?: boolean;
+        payload?: Array<{
+            payload?: TimelineSlot;
+        }>;
+        timelineSlots?: TimelineSlot[];
+    }
+
+    const CustomTooltip = ({ active, payload, timelineSlots }: CustomTooltipProps) => {
         if (!active || !payload?.length || !timelineSlots?.length) return null;
 
         const item = payload[0]?.payload;
-        if (item?.index === undefined) return null;
+        if (!item || item.index === undefined) return null;
 
         const range = getContinuousRange(timelineSlots, item.index);
         if (!range) return null;
@@ -92,13 +114,13 @@ const TimelineChart = () => {
     };
 
 
-    function getContinuousRange(slots, hoveredIndex) {
+    function getContinuousRange(slots: TimelineSlot[], hoveredIndex: number): { start: number; end: number } | null {
         if (
             hoveredIndex === undefined ||
             hoveredIndex === null ||
             !slots[hoveredIndex]
         ) {
-            return null; // ✅ prevents crash
+            return null;
         }
 
         const isIdle = slots[hoveredIndex].isIdle;
@@ -122,7 +144,7 @@ const TimelineChart = () => {
         return { start, end };
     }
 
-    function formatDurationFromSlots(slotCount) {
+    function formatDurationFromSlots(slotCount: number): string {
         const totalSeconds = slotCount * 5 * 60;
 
         const hours = Math.floor(totalSeconds / 3600);
@@ -135,34 +157,25 @@ const TimelineChart = () => {
         )}m:${String(seconds).padStart(2, "0")}s`;
     }
 
-    const handleBarClick = (slot) => {
-        console.log('slot', slot)
-        if (!slot.isIdle) return; // ✅ Only idle opens modal
+    const handleBarClick = (slot: TimelineSlot): void => {
+        console.log('slot', slot);
+        if (!slot.isIdle) return;
 
-        const from = new Date(slot.startTime).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-
-        const to = new Date(slot.endTime).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-
+        // Use only the clicked bar's time range
         setModalFrom(slot.startTime);
         setModalTo(slot.endTime);
         setIsModalOpen(true);
     };
 
     return (
-        <div className="w-full bg-white p-4 rounded-lg border">
+        <div className="w-full bg-white rounded-lg" >
 
-            <ResponsiveContainer width="100%" height={100}>
+            <ResponsiveContainer width="100%" height={100} style={{ border: "2px dashed #d1d5db" }}>
                 <BarChart
                     data={timelineSlots}
                     margin={{ top: 0, right: 80, left: 80, bottom: 5 }}
-                    barCategoryGap={'100%'}
-                    barGap={1}
+                    barCategoryGap={0}
+                    barGap={0}
                 >
                     <XAxis
                         dataKey="time"
@@ -188,6 +201,9 @@ const TimelineChart = () => {
                             <Cell
                                 key={`cell-${index}`}
                                 fill={slot.isIdle ? IDLE_COLOR : ACTIVE_COLOR}
+                                stroke="#6b7280"
+                                strokeDasharray="4 2"
+                                strokeWidth={1}
                                 className={slot.isIdle ? "cursor-pointer" : "cursor-default"}
                                 onClick={() => handleBarClick(slot)}
                             />

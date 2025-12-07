@@ -7,12 +7,28 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts';
-import { graphAData } from '../utils/data';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../app/store';
+import type { GraphDataItem } from '../redux/slice/graphDataSlice';
 import { colors } from '../utils/colors';
-import TimelineChart from './TimelineChart';
+import TimelineChart from './timelineChart';
 import { formatTime } from '../utils/dateTime';
 
-function transformDataForChart(data) {
+interface ChartDataItem {
+  time: string;
+  startTime: string;
+  endTime: string;
+  apps: GraphDataItem['apps'];
+  productive: number;
+  neutral: number;
+  unproductive: number;
+}
+
+interface FilledDataItem extends Omit<GraphDataItem, 'id'> {
+  id?: string;
+}
+
+function transformDataForChart(data: FilledDataItem[]): ChartDataItem[] {
   return data.map((item) => {
     const time = item.startTime.slice(11, 16);
 
@@ -30,21 +46,25 @@ function transformDataForChart(data) {
   });
 }
 
-function fillMissing5MinSlots(data) {
-  const map = new Map(
+function fillMissing5MinSlots(data: GraphDataItem[]): FilledDataItem[] {
+  const map = new Map<number, GraphDataItem>(
     data.map((item) => [new Date(item.startTime).getTime(), item])
   );
+
+  if (data.length === 0) return [];
 
   const start = new Date(data[0].startTime);
   const end = new Date(data[data.length - 1].endTime); // Use endTime for accuracy
 
-  const filled = [];
+  const filled: FilledDataItem[] = [];
   for (let t = start.getTime(); t <= end.getTime(); t += 5 * 60 * 1000) {
-    if (map.has(t)) {
-      filled.push(map.get(t));
+    const existingItem = map.get(t);
+    if (existingItem) {
+      filled.push(existingItem);
     } else {
       filled.push({
         startTime: new Date(t).toISOString(),
+        endTime: new Date(t + 5 * 60 * 1000).toISOString(),
         productive: 0,
         neutral: 0,
         unproductive: 0,
@@ -58,20 +78,33 @@ function fillMissing5MinSlots(data) {
 
 
 const StackedChart = () => {
-  const normalizedData = fillMissing5MinSlots(graphAData);
+  const graphData = useSelector((state: RootState) => state.graphData.data);
+  const normalizedData = fillMissing5MinSlots(graphData);
   const chartData = transformDataForChart(normalizedData);
 
-  const CustomTooltip = ({ active, payload, label }) => {
+  interface CustomTooltipProps {
+    active?: boolean;
+    payload?: Array<{
+      dataKey?: string;
+      value?: number;
+      payload?: ChartDataItem;
+    }>;
+    label?: string;
+  }
+
+  const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
     if (!active || !payload || !payload.length) return null;
 
     const hoveredBar = payload[0];
-    const type = hoveredBar.dataKey;
+    if (!hoveredBar || !hoveredBar.dataKey || !hoveredBar.payload) return null;
+
+    const type = hoveredBar.dataKey as keyof GraphDataItem['apps'];
     const data = hoveredBar.payload;
     const appsList = data.apps?.[type] || [];
 
-    const totalSeconds = appsList.reduce((acc, app) => {
+    const totalSeconds = appsList.reduce((acc: number, app: GraphDataItem['apps'][typeof type][number]) => {
       const duration =
-        (new Date(app.endTime) - new Date(app.startTime)) / 1000;
+        (new Date(app.endTime).getTime() - new Date(app.startTime).getTime()) / 1000;
       return acc + duration;
     }, 0);
 
@@ -86,15 +119,15 @@ const StackedChart = () => {
             {type.charAt(0).toUpperCase() + type.slice(1)}
           </p>
           <p >
-            {hoveredBar.value.toFixed(1)}%
+            {hoveredBar.value !== undefined ? hoveredBar.value.toFixed(1) : '0.0'}%
           </p>
         </div>
         <div className="space-y-1">
           {appsList.length === 0 ? (
             <p className="text-xs text-red-100 italic">No apps recorded</p>
           ) : (
-            appsList.map((app) => {
-              const duration = (new Date(app.endTime) - new Date(app.startTime)) / 1000;
+            appsList.map((app: GraphDataItem['apps'][typeof type][number]) => {
+              const duration = (new Date(app.endTime).getTime() - new Date(app.startTime).getTime()) / 1000;
               const minutes = Math.floor(duration / 60);
               const seconds = Math.floor(duration % 60);
 
@@ -142,8 +175,8 @@ const StackedChart = () => {
         <ResponsiveContainer width="100%" height={400}>
           <BarChart
             data={chartData}
-            margin={{ top: 20, right: 40, left: 20, bottom: 0 }}
-            barCategoryGap={0}
+            margin={{ top: 20, right: 80, left: 20, bottom: 0 }}
+            barCategoryGap="-1%"
             barGap={0}
           >
             <XAxis
@@ -181,8 +214,8 @@ const StackedChart = () => {
           </BarChart>
         </ResponsiveContainer>
 
-        <div className="-mt-8 -mx-4 px-10">
-          <TimelineChart data={normalizedData} />
+        <div className="-mt-8 -mx-6">
+          <TimelineChart />
         </div>
       </div>
     </div>
